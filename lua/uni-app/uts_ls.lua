@@ -1,0 +1,356 @@
+local M = {}
+
+-- uts-ls is a source checkout, not a released binary: it needs a git clone,
+-- its npm dependencies, and the DCloud language services extracted from a vsix.
+local DEFAULTS = {
+	enabled = true,
+	auto_install = true,
+	path = nil,
+	repo = "https://github.com/gvcgo/uts-ls",
+	vsix = nil,
+}
+
+M._opts = DEFAULTS
+M._root = nil
+M._installing = false
+M._install_failed = false
+M._configured = false
+M._warned_missing = false
+
+local function notify(msg, level, timeout)
+	vim.notify("[uni-app.nvim] " .. msg, level or vim.log.levels.INFO, timeout and { timeout = timeout } or nil)
+end
+
+local function is_file(path)
+	return vim.fn.filereadable(path) == 1
+end
+
+local function is_dir(path)
+	return vim.fn.isdirectory(path) == 1
+end
+
+local function has_cmd(name)
+	return vim.fn.executable(name) == 1
+end
+
+local function output_of(result)
+	local text = vim.trim((result.stderr or "") .. (result.stdout or ""))
+	if #text > 2000 then
+		text = text:sub(-2000)
+	end
+	return text ~= "" and text or ("exit code " .. tostring(result.code))
+end
+
+-- Run asynchronously and always deliver the result on the main loop.
+local function run(cmd, cwd, on_done)
+	local ok, err = pcall(vim.system, cmd, { cwd = cwd, text = true }, function(result)
+		vim.schedule(function()
+			on_done(result)
+		end)
+	end)
+	if not ok then
+		vim.schedule(function()
+			on_done({ code = -1, stderr = tostring(err) })
+		end)
+	end
+end
+
+function M.get_root()
+	return M._root or M._opts.path or vim.env.UTS_LS_ROOT or (vim.fn.stdpath("data") .. "/uts-ls")
+end
+
+-- Split readiness into stages so a failed install can resume where it stopped.
+function M.status(root)
+	root = root or M.get_root()
+	local status = {
+		repo = is_dir(root .. "/.git"),
+		launcher = is_file(root .. "/bin/uts-ls"),
+		deps = is_file(root .. "/node_modules/typescript-language-server/lib/cli.mjs"),
+		runtime = is_dir(root .. "/runtime/extension/jsservice"),
+	}
+	status.ready = status.repo and status.launcher and status.deps and status.runtime
+	return status
+end
+
+function M.is_installed()
+	return M.status().ready
+end
+
+function M.cmd()
+	local root = M.get_root()
+	if vim.fn.has("win32") == 1 then
+		-- bin/uts-ls is a bash launcher; server.js works directly under node.
+		return { "node", root .. "/server.js" }
+	end
+	return { root .. "/bin/uts-ls" }
+end
+
+function M.configure()
+	if M._configured then
+		return true
+	end
+	if vim.lsp.config == nil or type(vim.lsp.enable) ~= "function" then
+		notify("Neovim 0.11 or newer is required for the uts-ls LSP setup", vim.log.levels.WARN)
+		return false
+	end
+
+	local capabilities
+	local ok, lsp = pcall(require, "uni-app.lsp")
+	if ok and type(lsp.get_capabilities) == "function" then
+		capabilities = lsp.get_capabilities()
+	end
+
+	vim.lsp.config("uts-ls", {
+		cmd = M.cmd(),
+		filetypes = { "uts", "uvue" },
+		root_markers = { "manifest.json", "pages.json", "tsconfig.json" },
+		capabilities = capabilities,
+	})
+	vim.lsp.enable("uts-ls")
+	M._configured = true
+	return true
+end
+
+-- runtime/ is committed upstream, so extraction is only a repair/refresh path.
+-- Accept a local vsix or URL, mirroring scripts/extract.sh.
+function M.resolve_runtime_source(explicit)
+	if explicit and explicit ~= "" then
+		if explicit:match("^https?://") then
+			return explicit
+		end
+		local path = vim.fn.fnamemodify(explicit, ":p")
+		return is_file(path) and path or nil
+	end
+
+	local root = M.get_root()
+	local candidates = {
+		vim.fn.fnamemodify(root, ":h") .. "/dcloud-ide.hbuilderx-language-services-latest.vsix",
+		root .. "/dcloud-ide.hbuilderx-language-services-latest.vsix",
+	}
+	for _, candidate in ipairs(candidates) do
+		if is_file(candidate) then
+			return candidate
+		end
+	end
+end
+
+-- Install in stages: clone, dependencies, runtime extraction. The vsix is
+-- optional here; without it the first two stages still run and the third
+-- reports the exact command needed to finish.
+function M.install(vsix, cb)
+	if M._installing then
+		notify("uts-ls installation is already running", vim.log.levels.WARN)
+		if cb then
+			cb(false)
+		end
+		return
+	end
+
+	if not vim.system then
+		notify("Neovim 0.11 or newer is required to install uts-ls", vim.log.levels.ERROR)
+		if cb then
+			cb(false)
+		end
+		return
+	end
+
+	local root = M.get_root()
+	M._installing = true
+	M._install_failed = false
+
+	local function fail(message)
+		M._installing = false
+		M._install_failed = true
+		notify(message, vim.log.levels.ERROR, 10000)
+		if cb then
+			cb(false)
+		end
+	end
+
+	local function finish()
+		M._installing = false
+		local status = M.status(root)
+		if not status.ready then
+			local missing = {}
+			if not status.launcher then
+				table.insert(missing, "launcher")
+			end
+			if not status.deps then
+				table.insert(missing, "dependencies")
+			end
+			if not status.runtime then
+				table.insert(missing, "runtime")
+			end
+			return fail("uts-ls installation incomplete (missing: " .. table.concat(missing, ", ") .. ")")
+		end
+		notify("uts-ls installed: " .. root, vim.log.levels.INFO)
+		M.configure()
+		if cb then
+			cb(true)
+		end
+	end
+
+	local wanted_vsix = vsix or M._opts.vsix
+
+	local steps = {
+		function(done)
+			if is_dir(root .. "/.git") then
+				return done(true)
+			end
+			if is_dir(root) and #vim.fn.readdir(root) > 0 then
+				return done(false, root .. " exists but is not a uts-ls git checkout")
+			end
+			if not has_cmd("git") then
+				return done(false, "git is required to install uts-ls")
+			end
+			vim.fn.mkdir(vim.fn.fnamemodify(root, ":h"), "p")
+			notify("Cloning uts-ls into " .. root)
+			run({ "git", "clone", "--depth=1", M._opts.repo, root }, nil, function(result)
+				if result.code ~= 0 then
+					return done(false, "git clone failed: " .. output_of(result))
+				end
+				done(true)
+			end)
+		end,
+		function(done)
+			-- A git checkout should already carry the executable bit; a copied
+			-- tree may not.
+			if vim.fn.has("win32") == 0 and is_file(root .. "/bin/uts-ls") then
+				pcall(vim.uv.fs_chmod, root .. "/bin/uts-ls", 493)
+			end
+			done(true)
+		end,
+		function(done)
+			if is_dir(root .. "/node_modules/typescript-language-server") then
+				return done(true)
+			end
+			local cmd
+			if has_cmd("bun") then
+				cmd = { "bun", "install" }
+			elseif has_cmd("npm") then
+				cmd = { "npm", "install", "--no-audit", "--no-fund" }
+			else
+				return done(false, "Node.js (npm) or Bun is required to install uts-ls dependencies")
+			end
+			notify("Installing uts-ls dependencies with " .. cmd[1])
+			run(cmd, root, function(result)
+				if result.code ~= 0 then
+					return done(false, cmd[1] .. " install failed: " .. output_of(result))
+				end
+				done(true)
+			end)
+		end,
+		function(done)
+			if is_dir(root .. "/runtime/extension/jsservice") then
+				return done(true)
+			end
+			if not has_cmd("bash") then
+				return done(false, "bash is required to run uts-ls/scripts/extract.sh")
+			end
+			if not has_cmd("unzip") then
+				return done(false, "unzip is required to extract the DCloud vsix")
+			end
+
+			local wanted = wanted_vsix and wanted_vsix ~= "" and wanted_vsix or nil
+			local source = M.resolve_runtime_source(wanted)
+			if wanted and not source then
+				local shown = wanted:match("^https?://") and wanted or vim.fn.fnamemodify(wanted, ":p")
+				return done(false, "vsix not found: " .. shown)
+			end
+
+			-- runtime/ ships with the repository; when it is missing, no argument
+			-- makes extract.sh download the latest build from Open VSX.
+			if source then
+				notify("Extracting DCloud language services from " .. source)
+			else
+				if not (has_cmd("curl") or has_cmd("wget")) then
+					return done(false, "curl or wget is required to download the DCloud runtime")
+				end
+				notify("DCloud runtime missing; downloading the latest build with extract.sh")
+			end
+
+			local cmd = { "bash", root .. "/scripts/extract.sh" }
+			if source then
+				table.insert(cmd, source)
+			end
+			run(cmd, root, function(result)
+				if result.code ~= 0 then
+					return done(false, "extract.sh failed: " .. output_of(result))
+				end
+				done(true)
+			end)
+		end,
+	}
+
+	local index = 1
+	local function run_next()
+		local step = steps[index]
+		if not step then
+			return finish()
+		end
+		index = index + 1
+		step(function(ok, err)
+			if not ok then
+				return fail(err or "uts-ls installation failed")
+			end
+			run_next()
+		end)
+	end
+	run_next()
+end
+
+function M.create_commands()
+	vim.api.nvim_create_user_command("UniUtsLsInstall", function(opts)
+		M.install(opts.args ~= "" and opts.args or nil, nil)
+	end, {
+		nargs = "?",
+		complete = "file",
+		desc = "Install or repair uts-ls (optional: local vsix path or URL)",
+	})
+end
+
+function M.setup(opts)
+	M._opts = vim.tbl_deep_extend("force", DEFAULTS, opts or {})
+	-- Compute directly so a repeated setup() honors a new path or env value.
+	M._root = M._opts.path or vim.env.UTS_LS_ROOT or (vim.fn.stdpath("data") .. "/uts-ls")
+	M._configured = false
+	M._install_failed = false
+	M._warned_missing = false
+
+	if not M._opts.enabled then
+		return
+	end
+
+	-- uni-app x extensions are meaningful even without the language server.
+	require("uni-app.utils").register_filetypes()
+	M.create_commands()
+
+	if M.is_installed() then
+		M.configure()
+		return
+	end
+
+	vim.api.nvim_create_autocmd("FileType", {
+		pattern = { "uts", "uvue" },
+		group = vim.api.nvim_create_augroup("UniAppUtsLs", { clear = true }),
+		callback = function()
+			if M._installing or M._install_failed then
+				return
+			end
+			if M.is_installed() then
+				M.configure()
+				return
+			end
+			if not M._opts.auto_install then
+				if not M._warned_missing then
+					M._warned_missing = true
+					notify("uts-ls is not installed. Run :UniUtsLsInstall [vsix]", vim.log.levels.WARN)
+				end
+				return
+			end
+			M.install(nil, nil)
+		end,
+	})
+end
+
+return M

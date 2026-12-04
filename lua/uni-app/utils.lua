@@ -9,16 +9,25 @@ function M.is_uni_app_project()
 	-- A dependency marker provides a lightweight uni-app project check.
 	local root = M.get_project_root()
 	local f = io.open(root .. "/package.json", "r")
-	if not f then
-		return false
+	if f then
+		local content = f:read("*a")
+		f:close()
+		if content:match("@dcloudio") then
+			return true
+		end
 	end
-	local content = f:read("*a")
-	f:close()
-	return content:match("@dcloudio") ~= nil
+	-- HBuilderX-created uni-app x projects usually have no package.json.
+	return vim.fn.filereadable(root .. "/manifest.json") == 1
 end
 
 function M.has_dcloudio_types()
 	return vim.fn.isdirectory(M.get_project_root() .. "/node_modules/@dcloudio/types") == 1
+end
+
+-- uni-app x single-file component extensions. Idempotent, so every entrypoint
+-- can guarantee detection without ordering constraints.
+function M.register_filetypes()
+	vim.filetype.add({ extension = { uts = "uts", uvue = "uvue" } })
 end
 
 function M.get_pages_json_path()

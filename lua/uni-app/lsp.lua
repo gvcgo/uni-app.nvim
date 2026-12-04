@@ -1,12 +1,8 @@
 local M = {}
 local find_tsserver
 
-function M.setup(config)
-	if vim.lsp.config == nil or type(vim.lsp.enable) ~= "function" then
-		vim.notify("[uni-app.nvim] Neovim 0.11 or newer is required for LSP setup", vim.log.levels.WARN)
-		return
-	end
-
+-- Share completion capabilities with every language server the plugin starts.
+function M.get_capabilities()
 	local capabilities = vim.lsp.protocol.make_client_capabilities()
 	local blink_ok, blink = pcall(require, "blink.cmp")
 	if blink_ok then
@@ -17,6 +13,16 @@ function M.setup(config)
 			capabilities = cmp_nvim_lsp.default_capabilities(capabilities)
 		end
 	end
+	return capabilities
+end
+
+function M.setup(config)
+	if vim.lsp.config == nil or type(vim.lsp.enable) ~= "function" then
+		vim.notify("[uni-app.nvim] Neovim 0.11 or newer is required for LSP setup", vim.log.levels.WARN)
+		return
+	end
+
+	local capabilities = M.get_capabilities()
 
 	local utils = require("uni-app.utils")
 	local root = utils.get_project_root()
