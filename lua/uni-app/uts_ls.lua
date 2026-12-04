@@ -55,6 +55,36 @@ local function run(cmd, cwd, on_done)
 	end
 end
 
+-- extract.sh only unpacks a local file, so URLs are downloaded once into cache.
+local function download_vsix(url, done)
+	if not (has_cmd("curl") or has_cmd("wget")) then
+		return done(false, "curl or wget is required to download the vsix")
+	end
+	local dir = vim.fn.stdpath("cache") .. "/uni-app.nvim"
+	vim.fn.mkdir(dir, "p")
+	local name = (url:match("^[^?#]*") or url):match("([^/]+)$")
+	if not name or not name:match("%.vsix$") then
+		name = "dcloud-ide.hbuilderx-language-services.vsix"
+	end
+	local dest = dir .. "/" .. name
+	local stat = vim.uv.fs_stat(dest)
+	if stat and stat.size > 0 then
+		return done(true, dest)
+	end
+
+	local cmd = has_cmd("curl") and { "curl", "-fsSL", "--retry", "2", "-o", dest, url }
+		or { "wget", "-q", "-O", dest, url }
+	notify("Downloading vsix from " .. url)
+	run(cmd, nil, function(result)
+		local downloaded = vim.uv.fs_stat(dest)
+		if result.code ~= 0 or not downloaded or downloaded.size == 0 then
+			pcall(vim.uv.fs_unlink, dest)
+			return done(false, "vsix download failed: " .. output_of(result))
+		end
+		done(true, dest)
+	end)
+end
+
 function M.get_root()
 	return M._root or M._opts.path or vim.env.UTS_LS_ROOT or (vim.fn.stdpath("data") .. "/uts-ls")
 end
@@ -134,9 +164,8 @@ function M.resolve_runtime_source(explicit)
 	end
 end
 
--- Install in stages: clone, dependencies, runtime extraction. The vsix is
--- optional here; without it the first two stages still run and the third
--- reports the exact command needed to finish.
+-- Install in stages: clone or update the checkout, dependencies, runtime. The
+-- runtime is vendored upstream; a vsix is only needed to repair it manually.
 function M.install(vsix, cb)
 	if M._installing then
 		notify("uts-ls installation is already running", vim.log.levels.WARN)
@@ -195,7 +224,21 @@ function M.install(vsix, cb)
 	local steps = {
 		function(done)
 			if is_dir(root .. "/.git") then
-				return done(true)
+				if not has_cmd("git") then
+					return done(true)
+				end
+				-- An existing checkout can be behind upstream (for example one made
+				-- before runtime/ was vendored), so refresh it instead of trusting it.
+				notify("Updating uts-ls checkout at " .. root)
+				run({ "git", "-C", root, "pull", "--ff-only" }, nil, function(result)
+					if result.code ~= 0 then
+						-- Local edits or no network: keep the tree and let later
+						-- stages report what is actually missing.
+						notify("git pull failed, keeping the existing checkout: " .. output_of(result), vim.log.levels.WARN)
+					end
+					done(true)
+				end)
+				return
 			end
 			if is_dir(root) and #vim.fn.readdir(root) > 0 then
 				return done(false, root .. " exists but is not a uts-ls git checkout")
@@ -244,6 +287,18 @@ function M.install(vsix, cb)
 			if is_dir(root .. "/runtime/extension/jsservice") then
 				return done(true)
 			end
+
+			-- runtime/ is vendored upstream now, so extraction is only a repair
+			-- path for an explicitly supplied vsix. Never call extract.sh bare.
+			local wanted = wanted_vsix and wanted_vsix ~= "" and wanted_vsix or nil
+			if not wanted then
+				return done(
+					false,
+					"runtime/ is missing from "
+						.. root
+						.. "; update the checkout or pass a vsix: :UniUtsLsInstall <path-or-url>"
+				)
+			end
 			if not has_cmd("bash") then
 				return done(false, "bash is required to run uts-ls/scripts/extract.sh")
 			end
@@ -251,34 +306,32 @@ function M.install(vsix, cb)
 				return done(false, "unzip is required to extract the DCloud vsix")
 			end
 
-			local wanted = wanted_vsix and wanted_vsix ~= "" and wanted_vsix or nil
 			local source = M.resolve_runtime_source(wanted)
-			if wanted and not source then
+			if not source then
 				local shown = wanted:match("^https?://") and wanted or vim.fn.fnamemodify(wanted, ":p")
 				return done(false, "vsix not found: " .. shown)
 			end
 
-			-- runtime/ ships with the repository; when it is missing, no argument
-			-- makes extract.sh download the latest build from Open VSX.
-			if source then
-				notify("Extracting DCloud language services from " .. source)
-			else
-				if not (has_cmd("curl") or has_cmd("wget")) then
-					return done(false, "curl or wget is required to download the DCloud runtime")
-				end
-				notify("DCloud runtime missing; downloading the latest build with extract.sh")
+			local function extract(path)
+				notify("Extracting DCloud language services from " .. path)
+				run({ "bash", root .. "/scripts/extract.sh", path }, root, function(result)
+					if result.code ~= 0 then
+						return done(false, "extract.sh failed: " .. output_of(result))
+					end
+					done(true)
+				end)
 			end
 
-			local cmd = { "bash", root .. "/scripts/extract.sh" }
-			if source then
-				table.insert(cmd, source)
+			if source:match("^https?://") then
+				download_vsix(source, function(ok, path)
+					if not ok then
+						return done(false, path)
+					end
+					extract(path)
+				end)
+			else
+				extract(source)
 			end
-			run(cmd, root, function(result)
-				if result.code ~= 0 then
-					return done(false, "extract.sh failed: " .. output_of(result))
-				end
-				done(true)
-			end)
 		end,
 	}
 
