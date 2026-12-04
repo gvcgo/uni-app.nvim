@@ -5,23 +5,40 @@ M.config = {
 	auto_snippets = true,
 	auto_commands = true,
 	conditional_highlight = true,
+	-- Highlight .uts/.uvue via treesitter when a parser exists, otherwise fall
+	-- back to Neovim's bundled typescript/vue syntax.
+	uts_highlight = true,
 	terminal = "split",
 	pages_schema_url = "https://json.schemastore.org/uni-app-pages.json",
+	-- uni-app x language server (uts/uvue). See lua/uni-app/uts_ls.lua.
+	uts_ls = {
+		enabled = true,
+		auto_install = true,
+		path = nil,
+		repo = "https://github.com/gvcgo/uts-ls",
+		vsix = nil,
+	},
 }
 
 function M.setup(opts)
 	M.config = vim.tbl_deep_extend("force", M.config, opts or {})
 
+	require("uni-app.utils").register_filetypes()
+
 	if M.config.auto_commands then
 		require("uni-app.commands").setup(M.config)
 	end
 
-	if M.config.conditional_highlight then
-		require("uni-app.highlight").setup()
+	if M.config.conditional_highlight or M.config.uts_highlight then
+		require("uni-app.highlight").setup(M.config)
 	end
 
 	if M.config.auto_lsp then
 		require("uni-app.lsp").setup(M.config)
+	end
+
+	if M.config.uts_ls and M.config.uts_ls.enabled then
+		require("uni-app.uts_ls").setup(M.config.uts_ls)
 	end
 
 	if M.config.auto_snippets and pcall(require, "luasnip") then
