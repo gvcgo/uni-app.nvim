@@ -85,12 +85,14 @@ function M.setup(config)
 
 		-- Support both current and legacy Neovim LSP client APIs.
 		local get_clients = vim.lsp.get_clients or vim.lsp.get_active_clients
-		local vue_ls, uts_ls = false, false
+		local vue_ls, uts_ls, uts_json = false, false, false
 		for _, c in ipairs(get_clients({ bufnr = 0 })) do
 			if c.name == "vue_ls" then
 				vue_ls = true
 			elseif c.name == "uts-ls" then
 				uts_ls = true
+			elseif c.name == "uts-ls-json" then
+				uts_json = true
 			end
 		end
 
@@ -104,6 +106,12 @@ function M.setup(config)
 			)
 			if vim.bo.filetype == "uts" or vim.bo.filetype == "uvue" then
 				table.insert(r, uts_ls and "✅ uts-ls active" or "⚠️ uts-ls inactive")
+			elseif vim.bo.filetype == "json" or vim.bo.filetype == "jsonc" then
+				if uts.json_available() then
+					table.insert(r, uts_json and "✅ uts-ls-json active" or "⚠️ uts-ls-json inactive")
+				elseif not (config and config.uts_ls and config.uts_ls.json == false) then
+					table.insert(r, "⚠️ uts-ls-json missing (:UniUtsLsInstall)")
+				end
 			end
 		end
 
