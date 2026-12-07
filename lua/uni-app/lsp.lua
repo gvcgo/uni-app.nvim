@@ -1,5 +1,7 @@
 local M = {}
 local find_tsserver
+-- Whether setup() enabled jsonls and therefore may replace it later.
+M._jsonls_owned = false
 
 -- Share completion capabilities with every language server the plugin starts.
 function M.get_capabilities()
@@ -82,6 +84,21 @@ function M.setup(config)
 		root_markers = { "pages.json", "package.json", ".git" },
 	})
 	vim.lsp.enable("jsonls")
+	M._jsonls_owned = true
+end
+
+-- uts-ls-json covers the same project files with uni-app schemas. Stop this
+-- module's jsonls instance instead of leaving two servers on one buffer.
+function M.disable_jsonls()
+	if not M._jsonls_owned then
+		return
+	end
+	M._jsonls_owned = false
+	vim.lsp.enable("jsonls", false)
+	-- Neovim 0.11 only removes the config; older clients keep running.
+	for _, client in ipairs(vim.lsp.get_clients({ name = "jsonls" })) do
+		client:stop()
+	end
 end
 
 find_tsserver = function(root)

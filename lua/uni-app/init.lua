@@ -14,6 +14,10 @@ M.config = {
 	uts_ls = {
 		enabled = true,
 		auto_install = true,
+		-- Pull the uts-ls checkout when uni-app.nvim itself is updated.
+		auto_update = true,
+		-- Serve manifest/pages/tsconfig/package schemas via uts-ls-json.
+		json = true,
 		path = nil,
 		repo = "https://github.com/gvcgo/uts-ls",
 		vsix = nil,
