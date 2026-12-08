@@ -35,6 +35,23 @@ Then call `setup()` from your config:
 require("uni-app").setup()
 ```
 
+## Create a project from local templates
+
+Run `:UniCreate` to create a uni-app or uni-app x project from a bundled
+template. The command requires `unzip`; it does not download templates or
+generate an AppID. The bundled uni-app x template uses Vapor mode.
+These HBuilder-style projects do not contain npm scripts and cannot be run
+with `:UniRun`.
+
+`:UniPage <name>` creates and registers a page in `pages.json`. It creates a
+`.uvue` page for uni-app x and a `.vue` page for uni-app. Save any changes to
+`pages.json` before running the command.
+
+`:UniRun [platform]` runs the project's `dev:<platform>` npm script from the
+directory containing `package.json` (default: `h5`). Completion lists the
+available `dev:` scripts. HBuilder-style projects need their own compatible
+toolchain; this command does not start HBuilderV.
+
 ## uni-app x
 
 `.uts` and `.uvue` files are handled by
