@@ -52,6 +52,75 @@ directory containing `package.json` (default: `h5`). Completion lists the
 available `dev:` scripts. HBuilder-style projects need their own compatible
 toolchain; this command does not start HBuilderV.
 
+## Compile to iOS and Android
+
+`:UniBuildIos` and `:UniBuildAndroid` compile the current project without
+running it:
+
+```sh
+cli launch app-ios     --compile true --project <project root>
+cli launch app-android --compile true --project <project root>
+```
+
+HBuilderX compiles into `unpackage/`; nothing is uploaded. Compiling needs
+HBuilderX's "App真机运行" (`dcloud.launcher`) extension installed.
+
+### CLI path
+
+`cli.path` is the `cli` (Linux/macOS) or `cli.exe` (Windows) executable. With
+the default `nil`, the plugin uses the first hit from:
+
+1. `cli` on `PATH` (`vim.fn.exepath("cli")`);
+2. these install locations:
+
+| OS | Locations checked by default |
+| --- | --- |
+| macOS | `/Applications/HBuilderX.app/Contents/MacOS/cli`, `/Applications/HBuilderX-Alpha.app/Contents/MacOS/cli`, `/Applications/HBuilderV.app/Contents/Resources/app/bin/cli` |
+| Windows | `C:\Program Files\HBuilderX\cli.exe`, `C:\Program Files (x86)\HBuilderX\cli.exe` |
+| Linux | `cli` from the HBuilderX package directory, as long as that directory is on `PATH` |
+
+Point it at any executable path (`~/` is expanded):
+
+```lua
+require("uni-app").setup({
+  cli = {
+    path = "~/HBuilderX/cli",
+  },
+})
+```
+
+### HBuilderX path (Linux)
+
+The Linux `cli` only works while HBuilderX is running. Before compiling, the
+plugin probes `cli version`; if the CLI does not answer, it starts
+`cli.hbuilderx` detached and retries once per second for up to
+`cli.start_timeout` seconds (default 60).
+
+`cli.hbuilderx` defaults to the `HBuilderX` executable next to the resolved
+`cli`, which is the layout of the official Linux tarball. Set it when the
+HBuilderX program lives elsewhere:
+
+```lua
+require("uni-app").setup({
+  cli = {
+    path = "/opt/HBuilderX/cli",             -- must be executable
+    hbuilderx = "/opt/HBuilderX/HBuilderX",  -- must be executable
+    start_timeout = 60,                      -- seconds to wait for the CLI
+  },
+})
+```
+
+Windows and macOS start HBuilderX on demand and ignore `cli.hbuilderx`. On
+Linux, a configured `cli.path` or `cli.hbuilderx` that is not executable is
+reported as an error instead of being skipped silently.
+
+To print the resolved paths for the current buffer:
+
+```vim
+:lua print(require("uni-app.build").cli_path())
+:lua print(require("uni-app.build").hbuilderx_path() or "n/a")
+```
+
 ## uni-app x
 
 `.uts` and `.uvue` files are handled by

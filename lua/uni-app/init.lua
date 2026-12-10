@@ -9,6 +9,17 @@ M.config = {
 	-- back to Neovim's bundled typescript/vue syntax.
 	uts_highlight = true,
 	terminal = "split",
+	-- HBuilderX CLI used by :UniBuildIos and :UniBuildAndroid.
+	-- path: the `cli` executable; nil auto-detects PATH and the default
+	-- HBuilderX/HBuilderV install locations.
+	-- hbuilderx: Linux only, the HBuilderX program started before cli (the
+	-- Linux cli only works while HBuilderX runs); nil uses the sibling
+	-- executable of `path`.
+	cli = {
+		path = nil,
+		hbuilderx = nil,
+		start_timeout = 60,
+	},
 	pages_schema_url = "https://json.schemastore.org/uni-app-pages.json",
 	-- uni-app x language server (uts/uvue). See lua/uni-app/uts_ls.lua.
 	uts_ls = {
