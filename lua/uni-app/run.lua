@@ -58,19 +58,7 @@ function M.start(platform, config)
 	if vim.fn.executable("npm") ~= 1 then
 		return vim.notify("UniRun: npm not found", vim.log.levels.ERROR)
 	end
-	local ok, toggleterm = false, nil
-	if config.terminal == "toggleterm" then
-		ok, toggleterm = pcall(require, "toggleterm")
-	end
-	if ok then
-		toggleterm.exec("npm run " .. vim.fn.shellescape(script), nil, nil, nil, info.root)
-	else
-		vim.cmd("botright new")
-		local job = vim.fn.jobstart({ "npm", "run", script }, { cwd = info.root, term = true })
-		if job <= 0 then
-			vim.notify("UniRun: Failed to start npm", vim.log.levels.ERROR)
-		end
-	end
+	require("uni-app.utils").run_terminal({ "npm", "run", script }, info.root, config)
 end
 
 return M

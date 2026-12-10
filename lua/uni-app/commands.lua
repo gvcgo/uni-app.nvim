@@ -19,6 +19,14 @@ function M.setup(config)
 		end,
 	})
 
+	vim.api.nvim_create_user_command("UniBuildIos", function()
+		require("uni-app.build").build("ios", config)
+	end, {})
+
+	vim.api.nvim_create_user_command("UniBuildAndroid", function()
+		require("uni-app.build").build("android", config)
+	end, {})
+
 	vim.api.nvim_create_user_command("UniCheck", function()
 		local root = utils.get_project_root()
 		local r =

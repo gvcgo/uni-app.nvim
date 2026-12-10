@@ -30,6 +30,26 @@ function M.register_filetypes()
 	vim.filetype.add({ extension = { uts = "uts", uvue = "uvue" } })
 end
 
+-- Start an argv list in a terminal buffer (or toggleterm) rooted at cwd.
+function M.run_terminal(cmd, cwd, config)
+	if config and config.terminal == "toggleterm" then
+		local ok, toggleterm = pcall(require, "toggleterm")
+		if ok then
+			local parts = {}
+			for _, arg in ipairs(cmd) do
+				parts[#parts + 1] = vim.fn.shellescape(arg)
+			end
+			toggleterm.exec(table.concat(parts, " "), nil, nil, nil, cwd)
+			return
+		end
+	end
+	vim.cmd("botright new")
+	local job = vim.fn.jobstart(cmd, { cwd = cwd, term = true })
+	if job <= 0 then
+		vim.notify("uni-app.nvim: failed to start " .. cmd[1], vim.log.levels.ERROR)
+	end
+end
+
 function M.get_pages_json_path()
 	-- Support both root-level and src-based pages.json locations.
 	local root = M.get_project_root()
